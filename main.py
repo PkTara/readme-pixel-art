@@ -12,6 +12,7 @@ from github import Github
 import src.selftest as selftest
 
 CANVAS_FILE = './drawings/current.txt'
+LAST_PAINTS_FILE = './data/last_paints.txt'
 MAX_PUSH_ATTEMPTS = 10
 
 
@@ -69,6 +70,31 @@ def write_canvas(canvas):
         canvas_file.write("\n".join(canvas))
 
 
+def read_last_paints():
+    """Paints for the current canvas, newest first, as (pixel, colour, author)"""
+    if not os.path.exists(LAST_PAINTS_FILE):
+        return []
+    with open(LAST_PAINTS_FILE, 'r') as paints_file:
+        return [tuple(line.split()) for line in paints_file.read().splitlines() if line.strip()]
+
+
+def add_last_paint(pixel, color, author):
+    paints = [(pixel, color, author)] + read_last_paints()
+    with open(LAST_PAINTS_FILE, 'w') as paints_file:
+        paints_file.write("".join(" ".join(paint) + "\n" for paint in paints))
+
+
+def clear_last_paints():
+    open(LAST_PAINTS_FILE, 'w').close()
+
+
+def last_paints_md(count):
+    output = "\n| Pixel | Colour | Painted by |\n| :---: | :----- | :--------- |\n"
+    for pixel, color, author in read_last_paints()[:count]:
+        output += f'| `{pixel}` | <img src="./img/{color}.svg" width=14 height=14> {color} | [{author}](https://github.com/{author.lstrip("@")}) |\n'
+    return output + "\n"
+
+
 def update_board():
     canvas = read_canvas()
     square_md = '<a href="{issue_link}"><img src="./img/{color}.svg" width=28 height=28></a>'
@@ -88,6 +114,9 @@ def update_board():
 
     with open("./README.md", "r") as readme:
         new_readme = replace_text_between(readme.read(), settings["markers"]["board"], output)
+
+    new_readme = replace_text_between(new_readme, settings["markers"]["last_paints"],
+                                      last_paints_md(settings["misc"]["max_last_paints"]))
 
     with open("./README.md", "w") as readme:
         readme.write(new_readme)
@@ -201,6 +230,7 @@ def main(issue, issue_author, repo_owner, commit=None):
             row[x] = palette_inv[color]
             canvas[y] = "".join(row)
             write_canvas(canvas)
+            add_last_paint(letter + str(number), color, issue_author)
             update_board()
 
         if not save(commit, paint, message):
@@ -226,6 +256,7 @@ def main(issue, issue_author, repo_owner, commit=None):
 
         def new_canvas():
             write_canvas(["w" * width for _ in range(height)])
+            clear_last_paints()
             update_board()
 
         if not save(commit, new_canvas, message):

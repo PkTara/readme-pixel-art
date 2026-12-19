@@ -1,0 +1,12 @@
+J10 cyan @Owlalalala
+F5 pink @Owlalalala
+H3 grey @Owlalalala
+D2 red @PkTara
+C4 yellow @PkTara
+D2 black @PkTara
+B4 white @PkTara
+D1 red @PkTara
+E1 white @PkTara
+A4 white @PkTara
+C3 purple @PkTara
+A3 blue @PkTara

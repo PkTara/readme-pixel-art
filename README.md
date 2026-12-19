@@ -30,10 +30,18 @@ Have you spotted a bug? Something missing? Feel free to open an [issue](https://
 
 
 <details>
-  <summary>Last 5 moves in this game</summary>
-<!-- BEGIN LAST MOVES -->
-(Here goes the list of the last 5 moves)
-<!-- END LAST MOVES -->
+  <summary>Last 5 pixels painted</summary>
+<!-- BEGIN LAST PAINTS -->
+
+| Pixel | Colour | Painted by |
+| :---: | :----- | :--------- |
+| `J10` | <img src="./img/cyan.svg" width=14 height=14> cyan | [@Owlalalala](https://github.com/Owlalalala) |
+| `F5` | <img src="./img/pink.svg" width=14 height=14> pink | [@Owlalalala](https://github.com/Owlalalala) |
+| `H3` | <img src="./img/grey.svg" width=14 height=14> grey | [@Owlalalala](https://github.com/Owlalalala) |
+| `D2` | <img src="./img/red.svg" width=14 height=14> red | [@PkTara](https://github.com/PkTara) |
+| `C4` | <img src="./img/yellow.svg" width=14 height=14> yellow | [@PkTara](https://github.com/PkTara) |
+
+<!-- END LAST PAINTS -->
 </details>
 
 ---

@@ -21,10 +21,10 @@ Have you spotted a bug? Something missing? Feel free to open an [issue](https://
 
 
 <details>
-  <summary>Last 5 moves in this game</summary>
-<!-- BEGIN LAST MOVES -->
-(Here goes the list of the last 5 moves)
-<!-- END LAST MOVES -->
+  <summary>Last 5 pixels painted</summary>
+<!-- BEGIN LAST PAINTS -->
+(Here goes the list of the last 5 paints)
+<!-- END LAST PAINTS -->
 </details>
 
 <details>
