@@ -1,15 +1,18 @@
 import re
 import os
 import sys
-import ast
+import time
+import random
+import subprocess
 from enum import Enum
-from datetime import datetime
 
 import yaml
 from github import Github
 
-import src.markdown as markdown
 import src.selftest as selftest
+
+CANVAS_FILE = './drawings/current.txt'
+MAX_PUSH_ATTEMPTS = 10
 
 
 class Action(Enum):
@@ -50,170 +53,205 @@ def replace_text_between(original_text, marker, replacement_text):
 
     return leading_text + delimiter_a + replacement_text + delimiter_b + trailing_text
 
+
+def load_settings():
+    with open('./data/settings.yaml', 'r') as settings_file:
+        return yaml.load(settings_file, Loader=yaml.FullLoader)
+
+
+def read_canvas():
+    with open(CANVAS_FILE, 'r') as canvas_file:
+        return canvas_file.read().splitlines()
+
+
+def write_canvas(canvas):
+    with open(CANVAS_FILE, 'w') as canvas_file:
+        canvas_file.write("\n".join(canvas))
+
+
 def update_board():
-    with open('./drawings/current.txt', 'r') as canvas_file:
-        canvas = canvas_file.read().splitlines()
-        square_md = '<a href="{issue_link}"><img src="./img/{color}.svg" width=28 height=28></a>'
-        base_issue_link = "https://github.com/PkTara/readme-pixel-art/issues/new?template=paint-pixel.yaml&title=Pixel%3A+Paint+{coord}"
+    canvas = read_canvas()
+    square_md = '<a href="{issue_link}"><img src="./img/{color}.svg" width=28 height=28></a>'
+    base_issue_link = "https://github.com/PkTara/readme-pixel-art/issues/new?template=paint-pixel.yaml&title=Pixel%3A+Paint+{coord}"
 
-        output = ""
-        for i, row in enumerate(canvas):
-            for j, char in enumerate(row):
-                letter_coord = chr( ord('A') + j )
-                pixel_coord = letter_coord + str(i + 1)
+    output = ""
+    for i, row in enumerate(canvas):
+        for j, char in enumerate(row):
+            letter_coord = chr( ord('A') + j )
+            pixel_coord = letter_coord + str(i + 1)
 
-                link = base_issue_link.format(coord=pixel_coord)
-                output += square_md.format(color=palette[char]["name"], issue_link=link)
-            output += "<br>\n"
+            link = base_issue_link.format(coord=pixel_coord)
+            output += square_md.format(color=palette[char]["name"], issue_link=link)
+        output += "<br>\n"
+
+    settings = load_settings()
 
     with open("./README.md", "r") as readme:
-        with open('./data/settings.yaml', 'r') as settings_file:
-            settings = yaml.load(settings_file, Loader=yaml.FullLoader)
-
-        readme_contents = readme.read()
-        new_readme = replace_text_between(readme_contents, settings["markers"]["board"], output)
+        new_readme = replace_text_between(readme.read(), settings["markers"]["board"], output)
 
     with open("./README.md", "w") as readme:
         readme.write(new_readme)
 
 
 def parse_issue(issue):
-    title = issue.title
+    """Parse issue title and return a tuple with (action, <move>)"""
+    title = issue.title.strip()
     body = issue.body
 
-    """Parse issue title and return a tuple with (action, <move>)"""
     if title.lower() == 'pixel: ribbet!':
         return (Action.RIBBET, None)
 
-    if 'pixel: paint' in title.lower():
-        match = re.search('Pixel: Paint ([A-Z]\d+)', title, re.I)
-        to_paint_coords = match.group(1).lower() if match else None
-
-        match = re.search(r'###\s*Colou?r\s*\n+\s*([^\n]+)', body or '', re.I)
-        to_paint_color = match.group(1).split()[-1].lower() if match else None
-
-
-        return (
-            Action.PAINT, {
-            "coord" : to_paint_coords,
-            "color" : to_paint_color
-            }
-            )
-
-    if 'pixel: new canvas' in title.lower():
+    if title.lower() == 'pixel: new canvas':
         return (Action.NEW_CANVAS, None)
 
+    if title.lower().startswith('pixel: paint'):
+        # The whole title has to be one coordinate, so "B2 and C3" is refused
+        match = re.fullmatch(r'Pixel: Paint ([A-Z])(\d+)', title, re.I)
+        coord = (match.group(1).upper(), int(match.group(2))) if match else None
+
+        match = re.search(r'###\s*Colou?r\s*\n+\s*([^\n]+)', body or '', re.I)
+        color = match.group(1).split()[-1].lower() if match else None
+        if color not in palette_inv:
+            color = None
+
+        return (Action.PAINT, {"coord": coord, "color": color})
 
     return (Action.UNKNOWN, None)
 
 
-def main(issue, issue_author, repo_owner):
+def git(*args):
+    return subprocess.run(['git', *args], capture_output=True, text=True)
+
+
+def commit_with_retry(apply_changes, message):
+    """Apply the changes on top of the latest commit and push. If someone else
+    pushed in the meantime, start again from their commit."""
+    branch = os.environ.get('GITHUB_REF_NAME') or git('rev-parse', '--abbrev-ref', 'HEAD').stdout.strip()
+
+    for attempt in range(1, MAX_PUSH_ATTEMPTS + 1):
+        git('fetch', 'origin', branch)
+        git('reset', '--hard', f'origin/{branch}')
+
+        apply_changes()
+
+        git('add', '-A')
+        if git('diff', '--cached', '--quiet').returncode == 0:
+            return True  # nothing changed, e.g. same colour painted again
+
+        git('commit', '-m', message)
+        push = git('push', 'origin', f'HEAD:{branch}')
+        if push.returncode == 0:
+            return True
+
+        print(f'Push attempt {attempt} rejected:\n{push.stderr}', file=sys.stderr)
+        time.sleep(random.uniform(1, 3) * attempt)
+
+    return False
+
+
+def save(commit, apply_changes, message):
+    if commit is None:
+        apply_changes()
+        return True
+    return commit(apply_changes, message)
+
+
+def refuse(issue, comment, reason):
+    issue.create_comment(comment)
+    issue.edit(state='closed')
+    return (False, reason)
+
+
+def main(issue, issue_author, repo_owner, commit=None):
     action = parse_issue(issue)
-
-
-    with open('./data/settings.yaml', 'r') as settings_file:
-        settings = yaml.load(settings_file, Loader=yaml.FullLoader)
+    settings = load_settings()
+    comments = settings['comments']
+    message = f'{issue.title.strip()} by {issue_author}'
 
     if action[0] == Action.RIBBET:
-        issue.create_comment(settings['comments']['frog_ribbet'].format(author=issue_author))
-        
-        issue.edit(state = "closed")
-
+        issue.create_comment(comments['frog_ribbet'].format(author=issue_author))
+        issue.edit(state="closed")
         return (True, "")
 
     if action[0] == Action.PAINT:
+        coord = action[1]["coord"]
+        color = action[1]["color"]
+        canvas = read_canvas()
 
-        if not action[1]["coord"]:
-            issue.create_comment(settings['comments']['paint_square_WRONG_COORD'].format(
+        if coord is None:
+            return refuse(issue, comments['paint_square_WRONG_COORD'].format(author=issue_author),
+                          'ERROR: Wrong coord format')
+
+        letter, number = coord
+        x, y = ord(letter) - ord('A'), number - 1
+
+        # Check both ends: a row of 0 would give y = -1, which Python reads as the last row
+        if not (0 <= y < len(canvas) and 0 <= x < len(canvas[y])):
+            return refuse(issue, comments['paint_square_WRONG_COORD'].format(author=issue_author),
+                          'ERROR: Pixel is outside the canvas')
+
+        if color is None:
+            return refuse(issue, comments['paint_square_WRONG_COLOR'].format(author=issue_author),
+                          'ERROR: Wrong color format')
+
+        def paint():
+            # Read the canvas again: on a retry the files have been reset to someone else's commit
+            canvas = read_canvas()
+            row = list(canvas[y])
+            row[x] = palette_inv[color]
+            canvas[y] = "".join(row)
+            write_canvas(canvas)
+            update_board()
+
+        if not save(commit, paint, message):
+            return refuse(issue, comments['save_failed'].format(author=issue_author),
+                          'ERROR: Could not push the pixel')
+
+        # Only say it worked once it's actually saved
+        issue.create_comment(comments['paint_square'].format(
             author=issue_author,
-             ))
-            issue.edit(state='closed')
-            return False
-
-        if not action[1]["color"]:
-            issue.create_comment(settings['comments']['paint_square_WRONG_COLOR'].format(
-            author=issue_author,
-             ))
-
-            issue.edit(state='closed')
-            return False
-
-        with open('./drawings/current.txt', 'r+') as canvas_file:
-            canvas = canvas_file.read().splitlines()
-            x, y = (ord(action[1]["coord"].lower()[0]) - ord('a'), int(action[1]["coord"][1:]) - 1)
-
-            color = action[1]["color"]
-            if color in palette_inv:
-                row = list(canvas[y])
-                row[x] = palette_inv[color]
-                canvas[y] = "".join(row)
-                print(canvas)
-
-           
-
-            canvas_file.seek(0)
-            canvas_file.truncate()
-            canvas_file.write("\n".join(canvas))
-
-            
-        update_board()
-
-        issue.create_comment(settings['comments']['paint_square'].format(
-            author=issue_author,
-            square = action[1]["coord"],
-            color = action[1]["color"]
-             ))
+            square=letter + str(number),
+            color=color,
+        ))
         issue.edit(state='closed')
-
         return (True, "")
-
 
     if action[0] == Action.NEW_CANVAS:
-        if os.path.exists('drawings/current.txt') and issue_author != repo_owner:
-            issue.create_comment(settings['comments']['invalid_new_canvas'].format(author=issue_author))
-            issue.edit(state='closed')
-            return False, 'ERROR: A current drawing is in progress. Only the repo owner can start a new game'
+        if os.path.exists(CANVAS_FILE) and issue_author != repo_owner:
+            return refuse(issue, comments['invalid_new_canvas'].format(author=issue_author),
+                          'ERROR: A current drawing is in progress. Only the repo owner can start a new game')
 
-        issue.create_comment(settings['comments']['successful_new_canvas'].format(author=issue_author))
+        width = settings['canvas']['width']
+        height = settings['canvas']['height']
+
+        def new_canvas():
+            write_canvas(["w" * width for _ in range(height)])
+            update_board()
+
+        if not save(commit, new_canvas, message):
+            return refuse(issue, comments['save_failed'].format(author=issue_author),
+                          'ERROR: Could not push the new canvas')
+
+        issue.create_comment(comments['successful_new_canvas'].format(author=issue_author))
         issue.edit(state='closed')
-
-        with open('./drawings/current.txt', 'w') as canvas:
-            new_canvas = ""
-            for col in range(10): # TODO: make this func args to NEW_CANVAS
-                for row in range(10):
-                    new_canvas += "w"
-                new_canvas  += "\n"
-
-            canvas.write(new_canvas)
-
-        update_board()
-
         return (True, "")
 
+    issue.create_comment(comments['unknown_command'].format(author=issue_author))
+    issue.edit(state='closed', labels=['Invalid'])
+    return (False, 'ERROR: Unknown action')
 
-
-
-    elif action[0] == Action.UNKNOWN:
-        issue.create_comment(settings['comments']['unknown_command'].format(author=issue_author))
-        issue.edit(state='closed', labels=['Invalid'])
-        return False, 'ERROR: Unknown action'
-
-    # Save game to "games/current.pgn"
-   # print(game, file=open('games/current.pgn', 'w'), end='\n\n')
-
-  
 
 if __name__ == '__main__':
     if len(sys.argv) >= 2 and sys.argv[1] == '--self-test':
-        selftest.run(main)
-        sys.exit(0)
-    else:
-        repo = Github(os.environ['GITHUB_TOKEN']).get_repo(os.environ['GITHUB_REPOSITORY'])
-        issue = repo.get_issue(number=int(os.environ['ISSUE_NUMBER']))
-        issue_author = '@' + issue.user.login
-        repo_owner = '@' + os.environ['REPOSITORY_OWNER']
+        failed = selftest.run(main)
+        sys.exit(1 if failed else 0)
 
-    ret, reason = main(issue, issue_author, repo_owner)
+    repo = Github(os.environ['GITHUB_TOKEN']).get_repo(os.environ['GITHUB_REPOSITORY'])
+    issue = repo.get_issue(number=int(os.environ['ISSUE_NUMBER']))
+    issue_author = '@' + issue.user.login
+    repo_owner = '@' + os.environ['REPOSITORY_OWNER']
+
+    ret, reason = main(issue, issue_author, repo_owner, commit=commit_with_retry)
 
     if ret == False:
         sys.exit(reason)

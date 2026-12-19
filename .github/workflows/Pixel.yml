@@ -13,33 +13,22 @@ jobs:
     if: startsWith(github.event.issue.title, 'Pixel:')
 
     steps:
-      - uses: actions/checkout@v3
+      - uses: actions/checkout@v4
 
-      # Set up a Python 3.10 (64-bit) instance
       - name: Setting up Python
-        uses: actions/setup-python@v4
+        uses: actions/setup-python@v5
         with:
-          python-version: "3.10"
-          architecture: "x64"
+          python-version: "3.12"
 
-      # Use pip to install the dependencies and then run the script
+      # main.py commits and pushes itself, so it can retry if two people
+      # paint at the same time
       - name: Play pixel
         env:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPOSITORY_OWNER: ${{ github.repository_owner }}
         run: |
-          pip install -r requirements.txt
-          python main.py
-
-      # Create new commit with the changed files and push it to GitHub
-      - name: Commit and push changes
-        env:
-          ISSUE_TITLE: ${{ github.event.issue.title }}
-          ISSUE_AUTHOR: ${{ github.event.issue.user.login }}
-        run: |
           git config --global user.name "github-actions[bot]"
           git config --global user.email "github-actions[bot]@users.noreply.github.com"
-          git add .
-          git diff --cached --quiet || git commit -m "${ISSUE_TITLE} by ${ISSUE_AUTHOR}"
-          git push
+          pip install -r requirements.txt
+          python main.py

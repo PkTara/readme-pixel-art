@@ -4,6 +4,7 @@ comments:
   paint_square: "{author}: Success! You're painting {square} {color}"
   paint_square_WRONG_COORD: "{author}: Failed! Wrong coord format"
   paint_square_WRONG_COLOR: "{author}: Failed! Wrong color format"
+  save_failed: "{author}: Failed! Couldn't save your pixel, please try again"
   
   # This message is displayed if the board is in an invalid state. This shouldn't be shown unless something
   # has gone terribly wrong
@@ -35,6 +36,11 @@ issues:
   new_game:
     body: "Please do not change the title. Just click \"Submit new issue\". You don't need to do anything else :D"
     title: "Chess: Start new game"
+
+canvas:
+  # Size of a new canvas
+  width: 10
+  height: 10
 
 markers:
   board:
